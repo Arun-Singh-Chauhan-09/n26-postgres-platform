@@ -1,0 +1,38 @@
+# Point-in-time restore into a NEW cluster (never over the broken one, so
+# the evidence of the incident stays intact). drills/pitr.sh replaces
+# __TARGET_TIME__ with the moment just before the bad change.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: payments-db-restore
+  namespace: databases
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:16
+
+  storage:
+    size: 1Gi
+
+  bootstrap:
+    recovery:
+      source: payments-db
+      database: payments
+      owner: payments_app
+      recoveryTarget:
+        targetTime: "__TARGET_TIME__"
+
+  externalClusters:
+    - name: payments-db
+      barmanObjectStore:
+        serverName: payments-db
+        destinationPath: s3://pg-backups/
+        endpointURL: http://minio.minio.svc:9000
+        s3Credentials:
+          accessKeyId:
+            name: minio-creds
+            key: ACCESS_KEY_ID
+          secretAccessKey:
+            name: minio-creds
+            key: ACCESS_SECRET_KEY
+        wal:
+          compression: gzip

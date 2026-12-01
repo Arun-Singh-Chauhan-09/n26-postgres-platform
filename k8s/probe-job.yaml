@@ -1,0 +1,40 @@
+# A client that writes to the primary every 200 ms through the read-write
+# service, like a real application would. drills/failover.sh runs it while
+# killing the primary. Code: drills/probe.py (mounted from a ConfigMap).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: write-probe
+  namespace: databases
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: probe
+          image: python:3.12-slim
+          command: ["sh", "-c"]
+          args:
+            - pip install --quiet --no-cache-dir 'psycopg[binary]==3.2.3' && python /probe/probe.py --duration "$PROBE_SECONDS"
+          env:
+            - name: PROBE_SECONDS
+              value: "120"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: payments-db-app # created by CloudNativePG
+                  key: uri
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: probe
+              mountPath: /probe
+      volumes:
+        - name: probe
+          configMap:
+            name: write-probe

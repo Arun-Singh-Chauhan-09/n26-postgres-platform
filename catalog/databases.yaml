@@ -1,0 +1,34 @@
+# Self-service database catalog.
+#
+# A product team asks for a database by opening a pull request that adds one
+# entry here. CI checks the entry against platform policy
+# (scripts/validate_catalog.py), Terraform plans it, and a platform engineer
+# approves the apply. Nobody clicks around the AWS console.
+#
+# Fields
+#   name                lowercase, 4-32 chars, letters/digits/hyphens
+#   owner_team          team that is paged for this database
+#   tier                critical | standard  (see terraform/live/dev/main.tf)
+#   size                small | medium | large
+#   engine_version      PostgreSQL major version: "15" | "16"
+#   data_classification public | internal | confidential
+#   allowed_cidrs       private networks that may connect on 5432
+
+databases:
+  - name: payments-ledger
+    owner_team: payments
+    tier: critical
+    size: medium
+    engine_version: "16"
+    data_classification: confidential
+    allowed_cidrs:
+      - 10.20.0.0/16
+
+  - name: card-notifications
+    owner_team: cards
+    tier: standard
+    size: small
+    engine_version: "16"
+    data_classification: internal
+    allowed_cidrs:
+      - 10.30.0.0/16

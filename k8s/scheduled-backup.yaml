@@ -1,0 +1,13 @@
+# Daily base backup at 02:00 (six-field cron: seconds first).
+# immediate: true also takes one right away, so PITR works from minute one.
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: payments-db-daily
+  namespace: databases
+spec:
+  schedule: "0 0 2 * * *"
+  immediate: true
+  backupOwnerReference: self
+  cluster:
+    name: payments-db

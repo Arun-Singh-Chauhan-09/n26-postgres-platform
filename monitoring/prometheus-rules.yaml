@@ -1,0 +1,62 @@
+# Alerts for CloudNativePG clusters. Metrics come from the exporter built into
+# every PostgreSQL pod (scraped through the PodMonitor in k8s/cluster.yaml).
+# severity=page wakes the on-call engineer; severity=ticket waits for office hours.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: postgres-alerts
+  namespace: databases
+spec:
+  groups:
+    - name: postgres.availability
+      rules:
+        - alert: PostgresInstanceDown
+          expr: cnpg_collector_up == 0
+          for: 1m
+          labels:
+            severity: page
+          annotations:
+            summary: "PostgreSQL instance {{ $labels.pod }} is down"
+            runbook: docs/runbooks/primary-failover.md
+
+        - alert: PostgresReplicationLagHigh
+          expr: max by (namespace, pod) (cnpg_pg_replication_lag) > 10
+          for: 2m
+          labels:
+            severity: ticket
+          annotations:
+            summary: "Replica {{ $labels.pod }} is {{ $value | humanizeDuration }} behind the primary"
+            description: "A lagging replica makes failover slower and, without sync replication, can lose data."
+
+        - alert: PostgresConnectionsNearLimit
+          expr: |
+            sum by (namespace, pod) (cnpg_backends_total)
+              / on (namespace, pod)
+            max by (namespace, pod) (cnpg_pg_settings_setting{name="max_connections"})
+              > 0.8
+          for: 5m
+          labels:
+            severity: ticket
+          annotations:
+            summary: "{{ $labels.pod }} is above 80% of max_connections"
+            description: "Usually a connection leak or a missing pooler. New connections will start failing at 100%."
+
+    - name: postgres.recoverability
+      rules:
+        - alert: PostgresWALArchivingFailing
+          expr: increase(cnpg_pg_stat_archiver_failed_count[10m]) > 0
+          for: 5m
+          labels:
+            severity: page
+          annotations:
+            summary: "WAL archiving is failing on {{ $labels.pod }}"
+            description: "Point-in-time restore is broken until this is fixed, and pg_wal will fill the disk."
+            runbook: docs/runbooks/pitr-restore.md
+
+        - alert: PostgresBackupTooOld
+          expr: time() - max by (namespace) (cnpg_collector_last_available_backup_timestamp) > 26 * 3600
+          for: 15m
+          labels:
+            severity: ticket
+          annotations:
+            summary: "No successful base backup in the last 26 hours in {{ $labels.namespace }}"

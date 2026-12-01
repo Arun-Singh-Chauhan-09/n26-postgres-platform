@@ -1,0 +1,90 @@
+# Self-service provisioning: a PR to catalog/databases.yaml gets a Terraform
+# plan as a comment; merging to main applies it after approval on the
+# "production" environment. AWS access uses GitHub OIDC, no stored keys.
+#
+# Jobs only run once the repository variables below are set, so the demo
+# repository stays green without an AWS account:
+#   AWS_ROLE_ARN, TF_STATE_BUCKET, VPC_ID, DB_SUBNET_IDS (JSON list)
+name: provision-databases
+
+on:
+  pull_request:
+    paths: ["catalog/**", "terraform/**"]
+  push:
+    branches: [main]
+    paths: ["catalog/**", "terraform/**"]
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write
+
+concurrency:
+  group: terraform-dev
+  cancel-in-progress: false
+
+env:
+  TF_DIR: terraform/live/dev
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  plan:
+    if: github.event_name == 'pull_request' && vars.AWS_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt && python scripts/validate_catalog.py
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: eu-central-1
+      - name: terraform plan
+        run: |
+          terraform -chdir="$TF_DIR" init -input=false \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="key=n26-postgres-platform/dev/terraform.tfstate" \
+            -backend-config="region=eu-central-1" \
+            -backend-config="use_lockfile=true"
+          terraform -chdir="$TF_DIR" plan -input=false -no-color -out=tfplan \
+            -var="vpc_id=${{ vars.VPC_ID }}" \
+            -var='subnet_ids=${{ vars.DB_SUBNET_IDS }}' | tee plan.txt
+      - name: Comment plan on PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const plan = require('fs').readFileSync('plan.txt', 'utf8').slice(-60000);
+            await github.rest.issues.createComment({
+              ...context.repo,
+              issue_number: context.issue.number,
+              body: "### Terraform plan (dev)\n```\n" + plan + "\n```",
+            });
+
+  apply:
+    if: github.event_name == 'push' && vars.AWS_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: eu-central-1
+      - name: terraform apply
+        run: |
+          terraform -chdir="$TF_DIR" init -input=false \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="key=n26-postgres-platform/dev/terraform.tfstate" \
+            -backend-config="region=eu-central-1" \
+            -backend-config="use_lockfile=true"
+          terraform -chdir="$TF_DIR" apply -input=false -auto-approve \
+            -var="vpc_id=${{ vars.VPC_ID }}" \
+            -var='subnet_ids=${{ vars.DB_SUBNET_IDS }}'

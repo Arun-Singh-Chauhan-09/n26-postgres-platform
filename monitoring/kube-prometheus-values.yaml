@@ -1,0 +1,16 @@
+# Values for prometheus-community/kube-prometheus-stack in the lab.
+prometheus:
+  prometheusSpec:
+    # Pick up PodMonitors and PrometheusRules from every namespace,
+    # not only the ones labelled with this Helm release.
+    podMonitorSelectorNilUsesHelmValues: false
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    retention: 2d
+
+grafana:
+  adminPassword: lab-only-change-me
+  defaultDashboardsEnabled: true
+
+alertmanager:
+  enabled: true

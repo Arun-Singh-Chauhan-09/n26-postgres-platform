@@ -1,0 +1,67 @@
+# Highly available PostgreSQL managed by the CloudNativePG operator.
+#
+# - 3 instances: 1 primary + 2 streaming replicas, spread over nodes.
+# - Synchronous replication to at least 1 replica: a commit is only
+#   acknowledged once a replica has it, so a failover cannot lose
+#   acknowledged writes (RPO = 0). Drill 1 proves this.
+# - Continuous WAL archiving + base backups to object storage (MinIO here,
+#   S3 in AWS) for point-in-time restore. Drill 2 proves this.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: payments-db
+  namespace: databases
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:16
+  primaryUpdateStrategy: unsupervised
+
+  minSyncReplicas: 1
+  maxSyncReplicas: 1
+
+  postgresql:
+    parameters:
+      max_connections: "100"
+      shared_buffers: "128MB"
+      log_min_duration_statement: "500"
+      log_lock_waits: "on"
+
+  bootstrap:
+    initdb:
+      database: payments
+      owner: payments_app
+
+  storage:
+    size: 1Gi
+
+  affinity:
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
+    podAntiAffinityType: preferred
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+
+  monitoring:
+    enablePodMonitor: true
+
+  backup:
+    retentionPolicy: "7d"
+    barmanObjectStore:
+      destinationPath: s3://pg-backups/
+      endpointURL: http://minio.minio.svc:9000
+      s3Credentials:
+        accessKeyId:
+          name: minio-creds
+          key: ACCESS_KEY_ID
+        secretAccessKey:
+          name: minio-creds
+          key: ACCESS_SECRET_KEY
+      wal:
+        compression: gzip
+      data:
+        compression: gzip
